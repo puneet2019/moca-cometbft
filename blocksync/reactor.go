@@ -502,8 +502,19 @@ FOR_LOOP:
 			// first.Hash() doesn't verify the tx contents, so MakePartSet() is
 			// currently necessary.
 			// TODO(sergio): Should we also validate against the extended commit?
-			err = state.Validators.VerifyCommitLight(
-				chainID, firstID, first.Height, second.LastCommit)
+			//
+			// Defensive: a malformed peer can deliver a `second` block whose
+			// LastCommit field is nil or empty; verifying or saving it later
+			// would nil-deref. Treat as a validation error and reroute peers.
+			if second.LastCommit == nil {
+				err = fmt.Errorf("second block at height %d has nil LastCommit", second.Height)
+			} else {
+				// Use VerifyCommit (full) instead of VerifyCommitLight to ensure
+				// every signature in second.LastCommit is valid before we persist
+				// it as the canonical commit for `first`. Backports cometbft#5753.
+				err = state.Validators.VerifyCommit(
+					chainID, firstID, first.Height, second.LastCommit)
+			}
 
 			if err == nil {
 				// validate the block before we persist it
